@@ -3,3 +3,5 @@ bot.log
 __pycache__/
 venv/
 .idea/
+tools/backups/
+tools/fix_artists_changes.tsv
