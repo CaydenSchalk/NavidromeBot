@@ -30,22 +30,27 @@ def sanitize_filename(name: str) -> str:
 
 
 def organize_file(filepath: Path, artist: str, album: str, title: str,
-                  track_number: int | None = None) -> Path:
+                  track_number: int | None = None, single: bool = False,
+                  album_artist: str = "") -> Path:
     """
     Move a downloaded file into the proper library structure.
-    
-    Structure: MUSIC_LIBRARY_PATH/Artist/Album/TrackNum - Title.ext
+
+    Singles:   MUSIC_LIBRARY_PATH/<SINGLES_ALBUM>/Artist - Title.ext
+    Albums:    MUSIC_LIBRARY_PATH/AlbumArtist/Album/TrackNum - Title.ext
     If no album: MUSIC_LIBRARY_PATH/Artist/Title.ext
-    
+
     Returns the final path of the file.
     """
     library = Path(Config.MUSIC_LIBRARY_PATH)
     ext = filepath.suffix
 
-    safe_artist = sanitize_filename(artist) or "Unknown Artist"
+    safe_artist = sanitize_filename(album_artist or artist) or "Unknown Artist"
     safe_title = sanitize_filename(title) or "Unknown"
 
-    if album:
+    if single:
+        dest_dir = library / sanitize_filename(Config.SINGLES_ALBUM)
+        filename = f"{sanitize_filename(artist)} - {safe_title}{ext}"
+    elif album:
         safe_album = sanitize_filename(album)
         dest_dir = library / safe_artist / safe_album
 

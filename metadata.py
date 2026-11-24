@@ -14,10 +14,13 @@ import aiohttp
 import musicbrainzngs
 from mutagen import File as MutagenFile
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TRCK
+from mutagen.id3 import APIC, ID3, TALB, TCMP, TDRC, TIT2, TPE1, TPE2, TRCK
 from mutagen.mp3 import MP3
 from mutagen.oggopus import OggOpus
 from PIL import Image
+
+from cleanup import clean_artist, clean_title, is_good_match
+from config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -32,28 +35,49 @@ musicbrainzngs.set_useragent(
 async def enrich_metadata(filepath: Path, title: str, artist: str,
                           album: str = "", year: str = "",
                           track_number: int | None = None,
-                          thumbnail_url: str = "") -> dict:
+                          thumbnail_url: str = "",
+                          single: bool = False,
+                          album_artist: str = "") -> dict:
     """
     Enrich a downloaded file with the best metadata available.
-    
-    1. Tries MusicBrainz lookup for accurate metadata
-    2. Falls back to provided metadata (from yt-dlp)
+
+    1. Cleans the YouTube-style title and channel name
+    2. Tries MusicBrainz, but only keeps the result if it really matches
     3. Embeds cover art from Cover Art Archive or thumbnail URL
-    
+
+    single=True files the track into the shared singles album
+    (Config.SINGLES_ALBUM). Otherwise `album` (e.g. the playlist name) is kept
+    as given so a playlist stays together as one album.
+
     Returns dict with final metadata applied.
     """
-    # Try MusicBrainz lookup
-    mb_data = await _lookup_musicbrainz(title, artist, album)
+    title = clean_title(title, artist)
+    artist = clean_artist(artist)
 
-    # Merge: prefer MusicBrainz data, fall back to provided
+    mb_data = await _lookup_musicbrainz(title, artist, "" if single else album)
+    if mb_data and not is_good_match(mb_data.get("title", ""),
+                                     mb_data.get("artist", ""), title, artist):
+        logger.info(f"Ignoring MusicBrainz match '{mb_data.get('artist')} - "
+                    f"{mb_data.get('title')}' (doesn't match '{artist} - {title}')")
+        mb_data = {}
+
     final = {
         "title": mb_data.get("title") or title or "Unknown",
         "artist": mb_data.get("artist") or artist or "Unknown Artist",
-        "album": mb_data.get("album") or album or "",
         "year": mb_data.get("year") or year or "",
-        "track_number": mb_data.get("track_number") or track_number,
         "genre": mb_data.get("genre", ""),
     }
+
+    if single:
+        final["album"] = Config.SINGLES_ALBUM
+        final["album_artist"] = Config.SINGLES_ALBUM_ARTIST
+        final["track_number"] = None
+        final["compilation"] = True
+    else:
+        final["album"] = album or mb_data.get("album") or ""
+        final["album_artist"] = album_artist or final["artist"]
+        final["track_number"] = track_number or mb_data.get("track_number")
+        final["compilation"] = False
 
     # Get cover art
     cover_data = None
@@ -254,9 +278,15 @@ def _write_mp3_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
     tags.delall("TALB")
     tags.delall("TDRC")
     tags.delall("TRCK")
+    tags.delall("TPE2")
+    tags.delall("TCMP")
 
     tags.add(TIT2(encoding=3, text=[metadata["title"]]))
     tags.add(TPE1(encoding=3, text=[metadata["artist"]]))
+    if metadata.get("album_artist"):
+        tags.add(TPE2(encoding=3, text=[metadata["album_artist"]]))
+    if metadata.get("compilation"):
+        tags.add(TCMP(encoding=3, text=["1"]))
 
     if metadata["album"]:
         tags.add(TALB(encoding=3, text=[metadata["album"]]))
@@ -284,16 +314,7 @@ def _write_flac_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
     """Write Vorbis comments to FLAC file."""
     audio = FLAC(str(filepath))
 
-    audio["title"] = metadata["title"]
-    audio["artist"] = metadata["artist"]
-    if metadata["album"]:
-        audio["album"] = metadata["album"]
-    if metadata["year"]:
-        audio["date"] = metadata["year"]
-    if metadata["track_number"]:
-        audio["tracknumber"] = str(metadata["track_number"])
-    if metadata.get("genre"):
-        audio["genre"] = metadata["genre"]
+    _set_vorbis_tags(audio, metadata)
 
     # Cover art
     if cover_data:
@@ -314,16 +335,7 @@ def _write_opus_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
     import base64
     audio = OggOpus(str(filepath))
 
-    audio["title"] = metadata["title"]
-    audio["artist"] = metadata["artist"]
-    if metadata["album"]:
-        audio["album"] = metadata["album"]
-    if metadata["year"]:
-        audio["date"] = metadata["year"]
-    if metadata["track_number"]:
-        audio["tracknumber"] = str(metadata["track_number"])
-    if metadata.get("genre"):
-        audio["genre"] = metadata["genre"]
+    _set_vorbis_tags(audio, metadata)
 
     # Cover art for Opus (stored as base64 FLAC Picture block)
     if cover_data:
@@ -337,3 +349,25 @@ def _write_opus_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
         ]
 
     audio.save()
+
+
+def _set_vorbis_tags(audio, metadata: dict):
+    """Set Vorbis-comment tags (FLAC/Opus), removing ones that no longer apply."""
+    for key in ("album", "albumartist", "tracknumber", "compilation"):
+        if key in audio:
+            del audio[key]
+
+    audio["title"] = metadata["title"]
+    audio["artist"] = metadata["artist"]
+    if metadata.get("album"):
+        audio["album"] = metadata["album"]
+    if metadata.get("album_artist"):
+        audio["albumartist"] = metadata["album_artist"]
+    if metadata.get("compilation"):
+        audio["compilation"] = "1"
+    if metadata.get("year"):
+        audio["date"] = metadata["year"]
+    if metadata.get("track_number"):
+        audio["tracknumber"] = str(metadata["track_number"])
+    if metadata.get("genre"):
+        audio["genre"] = metadata["genre"]

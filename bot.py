@@ -21,6 +21,7 @@ from pathlib import Path
 import discord
 from discord.ext import commands
 
+from cleanup import clean_artist
 from config import Config
 from downloader import download, search_and_pick
 from library import cleanup_temp, organize_file, trigger_scan, get_scan_status
@@ -135,6 +136,7 @@ async def _handle_single_track(ctx: commands.Context, status_msg: discord.Messag
         year=result.year,
         track_number=result.track_number,
         thumbnail_url=result.thumbnail_url,
+        single=True,
     )
 
     # Organize into library
@@ -146,6 +148,7 @@ async def _handle_single_track(ctx: commands.Context, status_msg: discord.Messag
         album=final_meta.get("album", ""),
         title=final_meta["title"],
         track_number=final_meta.get("track_number"),
+        single=True,
     )
 
     # Clean up temp files
@@ -189,6 +192,11 @@ async def _handle_playlist(ctx: commands.Context, status_msg: discord.Message, r
         content=f"📀 Processing playlist: **{result.title}** ({total} tracks)..."
     )
 
+    playlist_album = result.album or result.title
+    track_artists = {clean_artist(t.artist) for t in tracks if t.artist}
+    playlist_album_artist = (track_artists.pop() if len(track_artists) == 1
+                             else Config.SINGLES_ALBUM_ARTIST)
+
     for i, track in enumerate(tracks, 1):
         try:
             await status_msg.edit(
@@ -199,18 +207,20 @@ async def _handle_playlist(ctx: commands.Context, status_msg: discord.Message, r
                 filepath=track.filepath,
                 title=track.title,
                 artist=track.artist,
-                album=result.album or track.album,
+                album=playlist_album,
                 year=track.year,
-                track_number=track.track_number or i,
+                track_number=i,
                 thumbnail_url=track.thumbnail_url,
+                album_artist=playlist_album_artist,
             )
 
             organize_file(
                 filepath=track.filepath,
                 artist=final_meta["artist"],
-                album=final_meta.get("album", result.title),
+                album=final_meta["album"],
                 title=final_meta["title"],
                 track_number=final_meta.get("track_number") or i,
+                album_artist=final_meta["album_artist"],
             )
 
             cleanup_temp(track.filepath)

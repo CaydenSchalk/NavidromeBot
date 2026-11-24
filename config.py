@@ -20,6 +20,10 @@ class Config:
     # Download
     DOWNLOAD_FORMAT: str = os.getenv("DOWNLOAD_FORMAT", "flac")
 
+    # Single-track downloads all go into one album instead of one album per song
+    SINGLES_ALBUM: str = os.getenv("SINGLES_ALBUM", "Bot Downloads")
+    SINGLES_ALBUM_ARTIST: str = os.getenv("SINGLES_ALBUM_ARTIST", "Various Artists")
+
     # Optional channel restriction
     ALLOWED_CHANNELS: list[int] = [
         int(ch.strip())
