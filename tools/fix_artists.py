@@ -14,6 +14,7 @@ Usage (from ~/navidrome-bot):
 """
 
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -26,7 +27,7 @@ from mutagen.mp4 import MP4FreeForm
 sys.path.insert(0, str(Path(__file__).parent))
 from artist_names import build_clusters, nice_sep, split_credit, tidy  # noqa: E402
 
-LIBRARY = Path("/home/kiyoko/Music")
+LIBRARY = Path(os.getenv("LIBRARY_ROOT", "/home/kiyoko/Music"))
 AUDIO = {".flac", ".mp3", ".m4a", ".ogg", ".opus"}
 BACKUP_DIR = Path(__file__).parent / "backups"
 

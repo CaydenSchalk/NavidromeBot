@@ -26,6 +26,9 @@ from config import Config
 from downloader import download, search_and_pick
 from library import cleanup_temp, organize_file, trigger_scan, get_scan_status
 from metadata import enrich_metadata
+from artist_index import index as artist_index
+
+_artist_index_task = None
 
 # ── Logging ──────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -65,6 +68,11 @@ async def on_ready():
 
     # Ensure temp dir exists
     os.makedirs(Config.TEMP_DIR, exist_ok=True)
+
+    # Load the library's artist names (and refresh them every few hours)
+    global _artist_index_task
+    if _artist_index_task is None:
+        _artist_index_task = asyncio.create_task(artist_index.refresh_forever())
 
     await bot.change_presence(
         activity=discord.Activity(
@@ -144,7 +152,7 @@ async def _handle_single_track(ctx: commands.Context, status_msg: discord.Messag
 
     final_path = organize_file(
         filepath=result.filepath,
-        artist=final_meta["artist"],
+        artist=final_meta["primary_artist"],
         album=final_meta.get("album", ""),
         title=final_meta["title"],
         track_number=final_meta.get("track_number"),

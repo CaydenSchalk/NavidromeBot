@@ -57,11 +57,11 @@ SAME_ARTIST = [
 # Vocal synth singers: official name -> other spellings. Voicebank variants
 # ("Append (Dark)", "V3 (Power)", "(English)"...) are folded into the singer.
 SINGERS = {
-    "初音ミク": ["Hatsune Miku", "初音ミク / Hatsune Miku"],
+    "初音ミク": ["Hatsune Miku", "初音ミク / Hatsune Miku", "하츠네 미쿠"],
     "巡音ルカ": ["Megurine Luka"],
     "鏡音リン": ["Kagamine Rin"],
     "鏡音レン": ["Kagamine Len"],
-    "重音テト": ["Kasane Teto"],
+    "重音テト": ["Kasane Teto", "카사네 테토"],
     "神威がくぽ": ["Kamui Gakupo", "Gakupo"],
     "歌愛ユキ": ["Kaai Yuki"],
     "猫村いろは": ["Nekomura Iroha"],

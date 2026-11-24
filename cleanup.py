@@ -105,6 +105,81 @@ def clean_title(title: str, artist: str = "") -> str:
     return t or title.strip()
 
 
+_VERSION_WORDS = re.compile(
+    r"instrumental|\binst\b|off\s*vocal|karaoke|remix|\bmix\b|version|\bver\b|"
+    r"\blive\b|acoustic|cover|remaster|\bedit\b|short|tv\s*size|demo|piano|"
+    r"オフボーカル|カラオケ|インスト",
+    re.IGNORECASE,
+)
+
+
 def is_good_match(mb_title: str, mb_artist: str, title: str, artist: str) -> bool:
-    """Only trust a MusicBrainz result when both title and artist line up."""
+    """Only trust a MusicBrainz result when both title and artist line up,
+    and it isn't a different version (e.g. 'PPPP (instrumental)' for 'PPPP')."""
+    extra = ({w.lower() for w in _VERSION_WORDS.findall(mb_title)}
+             - {w.lower() for w in _VERSION_WORDS.findall(title)})
+    if extra:
+        return False
     return _close(mb_title, title, 0.85) and _close(mb_artist, artist, 0.7)
+
+
+# ---------------------------------------------------------------------------
+# Singers credited in the title
+# ---------------------------------------------------------------------------
+
+_FEAT_WORD = r"(?:feat(?:\.|\s)|ft\.|featuring\s)"
+# "(feat. X)" at the end, or " feat. X" running to the end of the title
+_FEAT_BRACKETED = re.compile(r"\s*[(\[（【]\s*" + _FEAT_WORD + r"\s*(?P<who>[^)\]）】]+)[)\]）】]\s*$", re.I)
+_FEAT_PLAIN = re.compile(r"\s+" + _FEAT_WORD + r"\s*(?P<who>.+)$", re.I)
+_LIST_SEP = re.compile(r"\s*(?:[&＆、,，・×/]|\s+and\s+)\s*")
+
+
+def _all_singers(text: str) -> list[str] | None:
+    """'初音ミク & 重音テト' -> ['初音ミク', '重音テト'] if every name is a known singer."""
+    from artist_names import singer_of  # tools/ is on sys.path via artist_index
+
+    parts = [p for p in _LIST_SEP.split(text.strip()) if p]
+    if parts and all(singer_of(p) and not re.search(r"[()\[\]（）【】]", p) for p in parts):
+        return parts
+    return None
+
+
+def split_featured(title: str) -> tuple[str, list[str]]:
+    """
+    Pull credited singers out of a title.
+
+    'PPPP feat. 初音ミク、重音テト'          -> ('PPPP', ['初音ミク、重音テト'])
+    '次元通信 (Signaling) 初音ミク & 重音テト' -> ('次元通信 (Signaling)', ['初音ミク', '重音テト'])
+    'スプリットダンス (初音ミク・重音テト)'    -> ('スプリットダンス', ['初音ミク', '重音テト'])
+    '血糖値スパーク/可不'                   -> ('血糖値スパーク', ['可不'])
+    """
+    if not title:
+        return title, []
+
+    # explicit "feat." -- anyone after it is credited, singer or not
+    m = _FEAT_BRACKETED.search(title) or _FEAT_PLAIN.search(title)
+    if m and m.start() > 0:
+        return title[:m.start()].strip(" -_/"), [m.group("who").strip()]
+
+    # trailing "(singers)"
+    m = re.search(r"\s*[(\[（【]([^()\[\]（）【】]+)[)\]）】]\s*$", title)
+    if m and m.start() > 0:
+        singers = _all_singers(m.group(1))
+        if singers:
+            return title[:m.start()].strip(), singers
+
+    # trailing "/singers"
+    if "/" in title:
+        left, right = title.rsplit("/", 1)
+        singers = _all_singers(right)
+        if singers and left.strip():
+            return left.strip(), singers
+
+    # trailing "singer & singer" after a space
+    words = title.split(" ")
+    for i in range(1, len(words)):
+        singers = _all_singers(" ".join(words[i:]))
+        if singers:
+            return " ".join(words[:i]).strip(), singers
+
+    return title, []

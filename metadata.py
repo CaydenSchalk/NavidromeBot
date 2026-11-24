@@ -14,15 +14,19 @@ import aiohttp
 import musicbrainzngs
 from mutagen import File as MutagenFile
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TCMP, TDRC, TIT2, TPE1, TPE2, TRCK
+from mutagen.id3 import APIC, ID3, TALB, TCMP, TDRC, TIT2, TPE1, TPE2, TRCK, TXXX
 from mutagen.mp3 import MP3
 from mutagen.oggopus import OggOpus
 from PIL import Image
 
-from cleanup import clean_artist, clean_title, is_good_match
+from artist_index import index as artist_index
+from cleanup import clean_artist, clean_title, is_good_match, split_featured
 from config import Config
 
 logger = logging.getLogger(__name__)
+
+# musicbrainzngs logs a warning for every XML attribute it doesn't know about
+logging.getLogger("musicbrainzngs").setLevel(logging.ERROR)
 
 # Initialize MusicBrainz client
 musicbrainzngs.set_useragent(
@@ -52,6 +56,7 @@ async def enrich_metadata(filepath: Path, title: str, artist: str,
     Returns dict with final metadata applied.
     """
     title = clean_title(title, artist)
+    title, featured = split_featured(title)
     artist = clean_artist(artist)
 
     mb_data = await _lookup_musicbrainz(title, artist, "" if single else album)
@@ -61,9 +66,20 @@ async def enrich_metadata(filepath: Path, title: str, artist: str,
                     f"{mb_data.get('title')}' (doesn't match '{artist} - {title}')")
         mb_data = {}
 
+    final_title = mb_data.get("title") or title or "Unknown"
+    final_title, more_featured = split_featured(final_title)
+
+    # Match artist spellings to the rest of the library ("Utsu-P" -> "鬱P",
+    # "Hatsune Miku" -> "初音ミク") and credit singers from the title.
+    credit = artist_index.resolve(mb_data.get("artist") or artist or "Unknown Artist",
+                                  featured + more_featured)
+
     final = {
-        "title": mb_data.get("title") or title or "Unknown",
-        "artist": mb_data.get("artist") or artist or "Unknown Artist",
+        "title": final_title,
+        "artist": credit["artist"],
+        "artists": credit["artists"],
+        "performers": credit["performers"],
+        "primary_artist": credit["primary"],
         "year": mb_data.get("year") or year or "",
         "genre": mb_data.get("genre", ""),
     }
@@ -75,7 +91,8 @@ async def enrich_metadata(filepath: Path, title: str, artist: str,
         final["compilation"] = True
     else:
         final["album"] = album or mb_data.get("album") or ""
-        final["album_artist"] = album_artist or final["artist"]
+        final["album_artist"] = (artist_index.resolve(album_artist)["artist"]
+                                 if album_artist else credit["primary"])
         final["track_number"] = track_number or mb_data.get("track_number")
         final["compilation"] = False
 
@@ -138,9 +155,11 @@ async def _lookup_musicbrainz(title: str, artist: str, album: str = "") -> dict:
                 "release_id": "",
             }
 
-            # Artist
+            # Artist, keeping MusicBrainz's own join words ("feat.", "&", "×")
             artists = rec.get("artist-credit", [])
-            if artists:
+            if rec.get("artist-credit-phrase"):
+                data["artist"] = rec["artist-credit-phrase"]
+            elif artists:
                 artist_names = []
                 for a in artists:
                     if isinstance(a, dict) and "artist" in a:
@@ -280,9 +299,12 @@ def _write_mp3_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
     tags.delall("TRCK")
     tags.delall("TPE2")
     tags.delall("TCMP")
+    tags.delall("TXXX:ARTISTS")
 
     tags.add(TIT2(encoding=3, text=[metadata["title"]]))
     tags.add(TPE1(encoding=3, text=[metadata["artist"]]))
+    if metadata.get("artists"):
+        tags.add(TXXX(encoding=3, desc="ARTISTS", text=metadata["artists"]))
     if metadata.get("album_artist"):
         tags.add(TPE2(encoding=3, text=[metadata["album_artist"]]))
     if metadata.get("compilation"):
@@ -353,12 +375,16 @@ def _write_opus_tags(filepath: Path, metadata: dict, cover_data: bytes | None,
 
 def _set_vorbis_tags(audio, metadata: dict):
     """Set Vorbis-comment tags (FLAC/Opus), removing ones that no longer apply."""
-    for key in ("album", "albumartist", "tracknumber", "compilation"):
+    for key in ("album", "albumartist", "tracknumber", "compilation", "artists", "performer"):
         if key in audio:
             del audio[key]
 
     audio["title"] = metadata["title"]
     audio["artist"] = metadata["artist"]
+    if metadata.get("artists"):
+        audio["artists"] = metadata["artists"]
+    if metadata.get("performers"):
+        audio["performer"] = metadata["performers"]
     if metadata.get("album"):
         audio["album"] = metadata["album"]
     if metadata.get("album_artist"):
