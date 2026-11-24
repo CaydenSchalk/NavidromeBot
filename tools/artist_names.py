@@ -48,6 +48,10 @@ SAME_ARTIST = [
     ("koyori", "電ポルP"),
     ("仕事してP", "hinayukki@Shigotoshite-P"),
     ("Various Artists", "various"),
+    ("きくお", "Kikuo Sound Works"),
+    ("MOER", "ちーむMOER"),
+    ("Yoshihi", "Yoshihi.works"),
+    ("ゆうP", "ゆう"),
 ]
 
 # Vocal synth singers: official name -> other spellings. Voicebank variants
@@ -79,7 +83,6 @@ _VOICEBANK_WORDS = re.compile(
 
 # Spellings that look alike to the rules but are different artists
 NEVER_MERGE = [
-    ("ゆう", "ゆうP"),
     ("Kenshi Yonezu", "ハチ"),
 ]
 
